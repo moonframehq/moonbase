@@ -29,6 +29,7 @@ end
 local MENUS: { { title: string, items: { any } } } = {
 	{ title = "File", items = {
 		{ label = "New Note", msg = "new", to = "library", shortcut = "secondary-n" },
+		{ label = "Ingest File into Sources…", msg = "ingest", to = "library" },
 		"-",
 		{ label = "Import from Notes.app…", msg = "import", to = "library" },
 		{ label = "Import from Notes.app with Its Markdown Export…", msg = "import-export", to = "library" },
@@ -87,6 +88,46 @@ return mod {
 	end,
 
 	view = function(state: State, app)
+		local chat_button = ui.row {
+			class = "chat-toggle",
+			selected = state.chat,
+			msg = "chat",
+			tooltip = if state.chat then "Close agent chat (⌘J)" else "Agent chat (⌘J)",
+			align = "center",
+			justify = "center",
+			width = 28,
+			height = 28,
+			ui.icon "message-square",
+		}
+		-- Place shell tools (Agent chat toggle + Make-it-yours sparkles) in
+		-- empty titlebar/rail chrome inside the layout pane so they never
+		-- overlap notes, inspectors, or the Agent Chat composer.
+		local tools: Element
+		if state.layout == "journal" then
+			tools = ui.column {
+				float = { bottom = 14, left = 18 },
+				gap = "small",
+				align = "center",
+				chat_button,
+				ui.mount "feedback",
+			}
+		elseif state.layout == "workspace" then
+			tools = ui.row {
+				float = { top = 12, right = 60 },
+				gap = "small",
+				align = "center",
+				chat_button,
+				ui.mount "feedback",
+			}
+		else
+			tools = ui.row {
+				float = { top = 12, left = 160 },
+				gap = "small",
+				align = "center",
+				chat_button,
+				ui.mount "feedback",
+			}
+		end
 		return ui.column {
 			grow = true,
 			gap = "none",
@@ -94,24 +135,8 @@ return mod {
 			ui.row {
 				grow = true,
 				gap = "none",
-				ui.column { grow = true, ui.mount(state.layout) },
-				state.chat and ui.column { width = 380, shrink = false, ui.mount "chat" },
-			},
-			ui.row {
-				float = { at = "bottom-right", inset = 20 },
-				gap = "small",
-				align = "center",
-				not state.chat and ui.row {
-					class = "chat-toggle",
-					msg = "chat",
-					tooltip = "Agent chat (⌘J)",
-					align = "center",
-					justify = "center",
-					width = 32,
-					height = 32,
-					ui.icon "message-square",
-				},
-				ui.mount "feedback",
+				ui.column { grow = true, gap = "none", ui.mount(state.layout), tools },
+				state.chat and ui.column { width = 440, shrink = false, ui.mount "chat" },
 			},
 		}
 	end,

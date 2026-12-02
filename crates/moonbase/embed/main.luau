@@ -16,6 +16,7 @@ local TREE_PAGE = 500
 type State = {
 	layout: string,
 	section: string,
+	note_type: string?,
 	tag: string?,
 	query: string,
 	ws_query: string,
@@ -55,14 +56,28 @@ local function page_id(page: number): string
 end
 
 local function list_watch(state: State): any
-	if state.query ~= "" or state.tag then
-		local q = state.query
-		if state.tag then
-			q = `tag:{state.tag} {q}`
-		end
-		return { to = PROVIDER, msg = { watch = { id = "list", kind = "search", q = q, offset = state.offset, limit = PAGE } } }
+	local section = state.section
+	local query = state.query
+	local tag = state.tag
+	local note_type = state.note_type
+	local offset = state.offset
+	if section == "files" and query == "" and not tag and not note_type then
+		return { to = PROVIDER, msg = { watch = { id = "list", kind = "files", offset = offset, limit = PAGE } } }
 	end
-	return { to = PROVIDER, msg = { watch = { id = "list", kind = "list", folder = folder_of(state.section), offset = state.offset, limit = PAGE } } }
+	if query ~= "" or tag then
+		local q = query
+		if tag then
+			q = `tag:{tag} {q}`
+		end
+		if note_type then
+			q = `type:{note_type} {q}`
+		end
+		return { to = PROVIDER, msg = { watch = { id = "list", kind = "search", q = q, offset = offset, limit = PAGE } } }
+	end
+	if note_type then
+		return { to = PROVIDER, msg = { watch = { id = "list", kind = "by_type", type = note_type, offset = offset, limit = PAGE } } }
+	end
+	return { to = PROVIDER, msg = { watch = { id = "list", kind = "list", folder = folder_of(section), offset = offset, limit = PAGE } } }
 end
 
 local function ws_page_watch(page: number): any
@@ -209,8 +224,18 @@ local function topbar(state: State, notes: any)
 			} :: { any },
 		},
 		ui.spacer(),
-		icon_button { icon = "square-pen", tooltip = "New note", size = "small", msg = "new" },
-		icon_button { icon = "download", tooltip = "Import from Notes.app", size = "small", msg = "import", disabled = importing },
+		ui.row {
+			class = "mb-top-icon-btn",
+			width = 36,
+			height = 36,
+			shrink = false,
+			align = "center",
+			justify = "center",
+			tooltip = "New note",
+			msg = "new",
+			ui.icon { name = "square-pen", size = "title" },
+		},
+		icon_button { icon = "download", tooltip = "Import from Notes.app", msg = "import", disabled = importing },
 	}
 end
 
@@ -266,6 +291,8 @@ return mod {
 				return state, { ws_page_watch(state.pages) }
 			elseif msg == "sink" then
 				state.pick = math.max(1, (state.pick or 1) - 1)
+			elseif msg == "sync-journal" then
+				return state, { { to = PROVIDER, msg = { journal_sync = {}, id = "sync-journal" } } }
 			end
 			return
 		end
@@ -387,6 +414,7 @@ return mod {
 		end
 		if msg.section then
 			state.section = msg.section
+			state.note_type = nil
 			state.tag = nil
 			state.query = ""
 			state.offset = 0
@@ -397,11 +425,21 @@ return mod {
 				return state, { { to = PROVIDER, msg = { today = true, id = "today" } } }
 			end
 			return state, watches(state)
+		elseif msg.note_type then
+			state.note_type = if state.note_type == msg.note_type then nil else msg.note_type
+			state.tag = nil
+			state.offset = 0
+			state.seen = nil
+			return state, watches(state)
 		elseif msg.tag then
 			state.tag = if state.tag == msg.tag then nil else msg.tag
 			state.offset = 0
 			state.seen = nil
 			return state, watches(state)
+		elseif msg.restore and state.open then
+			return state, { { to = PROVIDER, msg = { restore = { path = state.open, oid = msg.restore }, id = "restore" } } }
+		elseif msg.link_mention and state.open then
+			return state, { { to = PROVIDER, msg = { link_mention = { path = msg.link_mention, target = state.open }, id = "link-mention" } } }
 		elseif msg.query then
 			state.query = if msg.clear then "" else msg.value or ""
 			state.offset = 0

@@ -5,7 +5,6 @@
 -- notes provider's live views.
 
 local note_page = use "note-page"
-local icon_button = use "icon-button"
 
 type State = {
 	query: string,
@@ -128,6 +127,21 @@ local function stem(path: string): string
 	return (string.gsub(string.match(path, "([^/]+)$") or path, "%.md$", ""))
 end
 
+local function top_action(icon: string, tooltip: string, msg: any, to: string?): Element
+	return ui.row {
+		class = "top-icon-btn",
+		width = 36,
+		height = 36,
+		shrink = false,
+		align = "center",
+		justify = "center",
+		tooltip = tooltip,
+		to = to,
+		msg = msg,
+		ui.icon { name = icon :: any, size = "title" },
+	}
+end
+
 local function topbar(state: State)
 	return ui.row {
 		class = "topbar",
@@ -136,8 +150,8 @@ local function topbar(state: State)
 		align = "center",
 		drag = true,
 		ui.row { width = 64 },
-		icon_button { icon = "layers", tooltip = "Library layout (⌥⌘1)", size = "small", to = "shell", msg = { layout = "library" } },
-		icon_button { icon = "sun", tooltip = "Journal layout (⌥⌘2)", size = "small", to = "shell", msg = { layout = "journal" } },
+		top_action("layers", "Library layout (⌥⌘1)", { layout = "library" }, "shell"),
+		top_action("sun", "Journal layout (⌥⌘2)", { layout = "journal" }, "shell"),
 		ui.spacer(),
 		ui.row {
 			class = "search-box",
@@ -147,7 +161,7 @@ local function topbar(state: State)
 			ui.input { id = "workspace-search", value = state.query, placeholder = "Search the vault… (tag:, path:, type:)", change = { query = true }, keys = { escape = { query = true, clear = true } }, grow = true, class = "bare-input" },
 		},
 		ui.spacer(),
-		icon_button { icon = "square-pen", tooltip = "New note", size = "small", msg = "new" },
+		top_action("square-pen", "New note", "new"),
 	}
 end
 

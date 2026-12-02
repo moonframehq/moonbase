@@ -19,7 +19,7 @@
 //! ```
 
 use {
-    moonframe_notes::{Error, ImportReport, Order, Progress, Vault, ulid},
+    moonframe_notes::{Actor, Error, ImportReport, Order, Progress, Vault, ulid},
     serde::Serialize,
     std::{
         env,
@@ -33,26 +33,39 @@ use {
 /// Subcommands handled by the vault CLI.
 pub const COMMANDS: &[&str] = &[
     // keep-sorted start
+    "attach",
     "backlinks",
     "bench",
+    "diff",
+    "files",
+    "graph",
+    "history",
     "import",
     "info",
+    "ingest",
+    "journal-sync",
+    "link",
     "list",
+    "locks",
     "mentions",
     "orphans",
     "outgoing",
     "read",
+    "relations",
     "rename",
+    "restore",
     "scan",
     "search",
     "switch",
     "tags",
     "tasks",
+    "types",
+    "unlink",
     "unresolved",
     // keep-sorted end
 ];
 
-const USAGE: &str = "usage: moonbase [--vault DIR] <scan|search|switch|backlinks|outgoing|mentions|info|unresolved|orphans|tags|tasks|list|read|rename|import|bench> ...";
+const USAGE: &str = "usage: moonbase [--vault DIR] <scan|search|switch|types|relations|link|unlink|graph|history|diff|restore|locks|files|attach|ingest|journal-sync|backlinks|outgoing|mentions|info|unresolved|orphans|tags|tasks|list|read|rename|import|bench> ...";
 
 /// Returns whether `args` (argv without program name) invokes a vault CLI
 /// subcommand, so a desktop host binary can dispatch CLI calls without opening
@@ -131,6 +144,7 @@ pub fn run_json(raw_args: &[String]) -> Result<String, Error> {
         &command,
         &arg(1),
         &arg(2),
+        &arg(3),
         offset,
         limit,
         all,
@@ -162,12 +176,35 @@ fn json(value: impl Serialize) -> Result<String, Error> {
     serde_json::to_string_pretty(&value).map_err(|error| Error::Invalid(error.to_string()))
 }
 
+/// Today's UTC date as `YYYY-MM-DD`, using Howard Hinnant's civil-from-days formula.
+fn today_iso() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let z = (secs / 86_400) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 {
+        mp + 3
+    } else {
+        mp - 9
+    };
+    let year = y + i64::from(m <= 2);
+    format!("{year:04}-{m:02}-{d:02}")
+}
+
 #[allow(clippy::too_many_arguments)]
 fn execute(
     root: &Path,
     command: &str,
     first: &str,
     second: &str,
+    third: &str,
     offset: usize,
     limit: usize,
     all: bool,
@@ -186,6 +223,54 @@ fn execute(
         "scan" => json(report),
         "search" => json(index.search(first, offset, limit)?),
         "switch" => json(index.switch(first, limit)?),
+        "types" => json(index.types(all)?),
+        "relations" => json(serde_json::json!({
+            "out": index.relations_out(first)?,
+            "incoming": index.relations_in(first)?,
+        })),
+        "graph" => json(index.local_graph(first, limit)?),
+        "files" => json(index.files(offset, limit)?),
+        "history" => {
+            json(vault.node_history(first, limit, (!second.is_empty()).then_some(second))?)
+        },
+        "diff" => json(vault.node_diff(first, second, (!third.is_empty()).then_some(third))?),
+        "locks" => json(vault.node_locks(first)?),
+        "restore" => json(vault.restore(first, second, Actor::You)?),
+        "link" => json(vault.link(first, second, third, "cli")?),
+        "unlink" => json(vault.unlink(first, second, third, "cli")?),
+        "attach" => {
+            let file_path = Path::new(first);
+            let bytes = std::fs::read(file_path)?;
+            let name = file_path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "file.bin".to_owned());
+            json(vault.store_attachment(&bytes, &name, None)?)
+        },
+        "ingest" => {
+            let file_path = Path::new(first);
+            let bytes = std::fs::read(file_path)?;
+            let name = file_path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "file.bin".to_owned());
+            let title = (!second.is_empty()).then_some(second);
+            let date = if third.is_empty() {
+                ""
+            } else {
+                third
+            };
+            json(vault.ingest_binary(&bytes, &name, title, None, None, date)?)
+        },
+        "journal-sync" => {
+            let date = if first.is_empty() {
+                today_iso()
+            } else {
+                first.to_owned()
+            };
+            let updated = vault.sync_journal_day(&date)?;
+            json(serde_json::json!({ "date": date, "updated": updated }))
+        },
         "backlinks" => json(index.backlinks(first, offset, limit)?),
         "outgoing" => json(index.outgoing(first)?),
         "mentions" => json(index.mentions(first, limit)?),

@@ -35,5 +35,9 @@ pub use embed::{
     install_into, install_with,
 };
 pub use moonframe_notes::{
-    self, Error, ImportReport, Index, Order, Progress, Renamed, Report, Saved, Vault, ulid,
+    self, Actor, Authorship, ChangeKind, ChangedPath, CitationRow, DAY_CHANGES, DaySummary,
+    DiffLine, EmbedMode, EmbedRef, Error, GlossaryTerm, GraphNode, History, HistoryEntry,
+    ImportReport, Index, IngestedSource, KeptFileRow, LocalGraph, Locks, NodeDiff, Order, Progress,
+    RelationGroup, RelationLink, RelationWords, Renamed, ResolvedEmbed, Saved, SectionRenamed,
+    StandingPoints, StoredAttachment, TagSuggestion, TypeCount, Vault, Visits, ulid,
 };

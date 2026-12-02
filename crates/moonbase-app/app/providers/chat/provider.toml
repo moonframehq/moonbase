@@ -1,0 +1,11 @@
+# Conversations with coding agents (Claude, Codex, OpenCode, pi, Gemini…)
+# over the Agent Client Protocol via Sheprd's `sheprd-acp` (`moonframe-chat`).
+# Chats outlive the app and let you choose or switch agents in the composer.
+interval = 0.25
+kind     = "native"
+
+[settings]
+# The agent a new chat starts with when none is picked.
+agent = "claude"
+# Only mods/chat drives vault chats.
+starters = ["chat"]

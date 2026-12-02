@@ -1,84 +1,80 @@
--- The agent chat, beside any layout: talk to a coding agent (Claude, Codex…)
--- about the vault, and have it do things there: answer from your notes,
--- file a source, tidy a page, keep the wiki. What you send goes to the
--- built-in `acp` provider, one run per message, working in the vault's
--- folder; the runs of one conversation share a `thread`, and a follow-up
--- carries the earlier requests and answers, since each run starts the agent
--- afresh. The agent asks before it changes anything (providers/acp `allow`).
+-- The agent chat, beside any layout: talk to a coding agent (Claude, Codex,
+-- OpenCode, pi, Gemini…) about the vault through Moonframe's `agent-chat`
+-- component and the built-in `chat` provider (`sheprd-acp`). You can pick
+-- which ACP agent starts the conversation or hand off to another agent
+-- mid-chat, choose mode/model/effort, answer permission prompts, and switch
+-- between recent vault chats.
 
-local chat_markdown = use "chat-markdown"
-local composer = use "composer"
-local agent_run = use "agent-run"
-local icon_button = use "icon-button"
+local agent_chat = use "agent-chat"
+local dropdown = use "dropdown"
 
 type State = {
-	draft: string,
-	-- The conversation shown; a new chat starts another.
-	thread: string,
-	chats: number,
-	-- The note in view in the layout, as it last said.
+	-- The `app.chat` conversation shown, or nil for a fresh chat.
+	chat: string?,
+	-- A chat id just started in this session, kept until `app.chat` reflects it.
+	started_chat: string?,
+	-- Bumped for every fresh chat so `agent-chat` resets its internal state.
+	round: number,
+	-- The note currently open in the active layout.
 	note: string?,
-	starting: boolean,
-	error: string?,
+	-- Whether the recent-chats picker in the header is open.
+	history_open: boolean,
 }
 
 local INSTRUCTIONS = [==[
-You are the assistant of Moonbase, the user's personal knowledge base and second brain: a folder of markdown notes (Obsidian-compatible) that is your working folder. Read AGENTS.md at its root first: it says how the vault is laid out (inbox.md, journal/, notes/, raw/ for sources, wiki/ for the pages you keep, index.md, log.md) and how to change it. Keep each note's frontmatter and its `id`. Link notes with [[Title]] wikilinks. When you change the vault, add a line to log.md saying what you did. Do only what the user asks. End with a short answer in Markdown that names the notes you used or changed as [[Title]] links.]==]
+You are the assistant of Moonbase, the user's personal knowledge base and second brain: a folder of plain markdown notes (Obsidian-compatible) that is your working folder. Read AGENTS.md at its root first: it explains the vault layout (inbox.md, journal/, notes/, raw/ for sources, wiki/ for agent-kept pages, attachments/, index.md, log.md) and conventions. Keep each note's frontmatter and its `id`. Inside note files, link notes with [[Title]] wikilinks. When you change the vault, add a line to log.md saying what you did. Do only what the user asks. In your replies, format vault note references as Markdown links like [Title](note:Title) so clicking them opens the note in Moonbase.]==]
 
-local IN_VIEW = [[
+local SUGGESTIONS = {
+	"What did I save recently?",
+	"Summarise this note into the wiki.",
+	"Find notes that need linking.",
+}
 
-
-`open_note` in the context is the path of the note the user has open; "this note" means it.]]
-
-local FOLLOW_UP = [[
-
-
-This continues a conversation: `conversation` in the context has the user's earlier requests and the answers given, oldest first. Read the notes as they are now rather than trusting the earlier answers.]]
-
-local function going(run: any): boolean
-	return run.status == "starting" or run.status == "running" or run.status == "waiting"
+local function context_for(note: string?): string
+	if note then
+		return `{INSTRUCTIONS}\n\nThe user currently has this note open: {note} ("this note" refers to it).`
+	end
+	return INSTRUCTIONS
 end
 
--- This conversation's runs, oldest first.
-local function thread_runs(app: any, thread: string): { any }
-	local found = {}
-	local runs = (app.acp and app.acp.runs) or {}
-	for index = #runs, 1, -1 do
-		local run = runs[index]
-		if run.owner == "chat" and run.thread == thread then
-			table.insert(found, run)
+-- Vault chats owned by this mod, newest first.
+local function vault_chats(app: any): { any }
+	local out: { any } = {}
+	local service = app and app.chat
+	for _, chat in (service and service.chats) or {} do
+		if chat.owner == "chat" then
+			table.insert(out, chat)
 		end
 	end
-	return found
-end
-
-local function wikify(text: string): string
-	local out = string.gsub(text, "%[%[([^%]|]+)|([^%]]+)%]%]", "[%2](<note:%1>)")
-	out = string.gsub(out, "%[%[([^%]]+)%]%]", "[%1](<note:%1>)")
 	return out
 end
 
-local function turn(run: any)
-	return ui.column {
-		class = "chat-turn",
-		ui.row { justify = "end", ui.column { class = "chat-bubble", max_width = 300, ui.text { run.text, wrap = true } } },
-		agent_run { run = run, lines = 0 },
-		run.message and chat_markdown { text = wikify(run.message), link = "link" },
-	}
+local function chat_label(chat: any): string
+	local rows = chat.view and chat.view.rows
+	if rows then
+		for _, row in rows do
+			if row.type == "user" and type(row.text) == "string" and row.text ~= "" then
+				local first = string.match(row.text, "^[^\n]+") or row.text
+				if #first > 44 then
+					return string.sub(first, 1, 44) .. "…"
+				end
+				return first
+			end
+		end
+	end
+	return `{chat.agent or "agent"} chat`
 end
 
-local function empty(vault: string?)
-	return ui.column {
-		class = "chat-empty",
-		grow = true,
-		justify = "center",
-		align = "center",
-		ui.icon { name = "sparkles", class = "chat-empty-icon" },
-		ui.text { "Ask about your notes, or have the agent do something in them.", class = "muted small", wrap = true },
-		ui.text { "“What did I save about Rolleiflex cameras?”", class = "muted small", wrap = true },
-		ui.text { "“Summarise this note into the wiki.”", class = "muted small", wrap = true },
-		not vault and ui.text { "Waiting for the vault…", class = "muted small" },
-	}
+local function history_options(chats: { any }): { any }
+	local options: { any } = {}
+	for _, chat in chats do
+		table.insert(options, {
+			id = chat.id,
+			label = chat_label(chat),
+			detail = `{chat.agent or "agent"} · {chat.status or "live"}`,
+		})
+	end
+	return options
 end
 
 return mod {
@@ -87,94 +83,94 @@ return mod {
 
 	styles = {
 		[".chat"] = { background = "card", border = "left", border_color = "border" },
-		[".chat-head"] = { padding = { 12, 12, 12, 16 }, gap = 6, border = "bottom", border_color = "border" },
+		[".chat-head"] = { padding = { 10, 12, 10, 16 }, gap = 8, border = "bottom", border_color = "border" },
 		[".chat-title"] = { weight = "semibold" },
-		[".chat-transcript"] = { padding = { 16, 16, 8, 16 }, gap = 22 },
-		[".chat-turn"] = { gap = 10 },
-		[".chat-bubble"] = { background = "list-active", radius = 12, padding = { 8, 12 } },
-		[".chat-foot"] = { padding = { 6, 12, 12, 12 }, gap = 6 },
-		[".chat-note"] = { size = "small", color = "muted-foreground", padding = { 0, 4 } },
-		[".chat-error"] = { size = "small", color = "danger", padding = { 0, 4 } },
-		[".chat-empty"] = { gap = 8, padding = { 0, 28 } },
-		[".chat-empty-icon"] = { color = "accent", size = "large" },
+		[".chat-context-bar"] = { padding = { 6, 16 }, gap = 6, border = "bottom", border_color = "border", background = "background/50" },
+		[".chat-note"] = { size = "small", color = "muted-foreground" },
 	},
 
 	init = function(previous: any): State
-		local state: State = previous or { draft = "", thread = "chat-1", chats = 1, starting = false }
-		state.starting = false
-		state.error = nil
+		local state: State = {
+			chat = previous and previous.chat or nil,
+			started_chat = nil,
+			round = (previous and previous.round) or 1,
+			note = previous and previous.note or nil,
+			history_open = false,
+		}
 		return state
 	end,
 
 	update = function(state: State, msg)
 		if msg == "new-chat" then
-			state.chats += 1
-			state.thread = `chat-{state.chats}`
-			state.error = nil
+			state.chat = nil
+			state.started_chat = nil
+			state.round += 1
+			state.history_open = false
 			return
 		elseif msg == "close" then
+			state.history_open = false
 			return state, { { to = "shell", msg = { chat = false } } }
 		elseif type(msg) ~= "table" then
 			return
 		elseif msg.topic == "moonbase/open" then
 			state.note = msg.value and msg.value.path
-		elseif msg.draft then
-			state.draft = msg.value or ""
-		elseif msg.stop then
-			return state, { { to = "provider:acp", msg = { cancel = msg.stop } } }
-		elseif msg.send then
-			-- From Enter (with `value`) or the button (the kept draft).
-			local words = string.match(msg.value or state.draft, "^%s*(.-)%s*$") or ""
-			if words == "" or state.starting or msg.busy or not msg.cwd then
-				return
-			end
-			local instructions = INSTRUCTIONS
-			local context: { [string]: any } = {}
-			if state.note then
-				instructions ..= IN_VIEW
-				context.open_note = state.note
-			end
-			if msg.said and #msg.said > 0 then
-				instructions ..= FOLLOW_UP
-				context.conversation = msg.said
-			end
-			state.draft = ""
-			state.error = nil
-			state.starting = true
-			return state, { { to = "provider:acp", msg = {
-				start = words,
-				id = "chat",
-				thread = state.thread,
-				cwd = msg.cwd,
-				instructions = instructions,
-				context = context,
-			} } }
-		elseif msg.reply == "chat" and msg.action == "start" then
-			state.starting = false
-			if not msg.ok then
-				state.error = msg.error or "The agent could not start."
-			end
+		elseif msg.msg == "started" and type(msg.chat) == "string" then
+			state.chat = msg.chat
+			state.started_chat = msg.chat
 		elseif msg.msg == "link" then
-			-- A note it names opens in the layout.
+			-- A note the agent linked opens in the active layout.
 			return state, { { to = "shell", msg = { link = msg } } }
+		elseif msg.history_open ~= nil then
+			state.history_open = msg.history_open == true
+		elseif type(msg.pick_chat) == "string" then
+			state.chat = msg.pick_chat
+			state.started_chat = nil
+			state.history_open = false
 		end
 	end,
 
 	view = function(state: State, app)
 		local notes: any = app.notes or {}
 		local vault = notes.vault and notes.vault.path
-		local runs = thread_runs(app, state.thread)
-		local turns: { Element } = {}
-		local said = {}
-		local busy = nil
-		for _, run in runs do
-			table.insert(turns, turn(run))
-			table.insert(said, { request = run.text, answer = run.message or run.error or run.status })
-			if going(run) then
-				busy = run.id
+		local chats = vault_chats(app)
+
+		-- Guard against a persisted chat id that was pruned across launches.
+		local active_chat: string? = state.chat
+		if active_chat and app.chat ~= nil and active_chat ~= state.started_chat then
+			local found = false
+			for _, chat in chats do
+				if chat.id == active_chat then
+					found = true
+					break
+				end
+			end
+			if not found then
+				active_chat = nil
 			end
 		end
-		local send = { send = true, cwd = vault, said = said, busy = busy ~= nil }
+
+		local body: Element
+		if not vault then
+			body = ui.column {
+				grow = true,
+				align = "center",
+				justify = "center",
+				ui.text { "Waiting for the vault…", class = "muted small" },
+			}
+		else
+			body = agent_chat {
+				id = active_chat or `new-{state.round}`,
+				chat = active_chat,
+				cwd = vault,
+				context = context_for(state.note),
+				title = "Ask about your notes",
+				placeholder = "Ask or tell the agent… (/ for commands)",
+				suggestions = SUGGESTIONS,
+				started = "started",
+				link = "link",
+			}
+		end
+
 		return ui.column {
 			class = "chat",
 			grow = true,
@@ -182,31 +178,52 @@ return mod {
 			ui.row {
 				class = "chat-head",
 				align = "center",
-				ui.icon { name = "sparkles", tone = "accent" },
+				ui.icon { name = "messages-square", tone = "accent" },
 				ui.text { "Agent", class = "chat-title" },
 				ui.spacer(),
-				busy and icon_button { icon = "square", tooltip = "Stop the agent", size = "small", msg = { stop = busy } },
-				icon_button { icon = "square-pen", tooltip = "New chat", size = "small", msg = "new-chat" },
-				icon_button { icon = "close", tooltip = "Close (⌘J)", size = "small", msg = "close" },
-			},
-			if #turns == 0
-				then empty(vault)
-				else ui.column { class = "chat-transcript", grow = true, scroll = true, follow = true, table.unpack(turns) },
-			ui.column {
-				class = "chat-foot",
-				shrink = false,
-				state.error and ui.text { state.error, class = "chat-error", wrap = true },
-				state.note and ui.text { `Sees {state.note}`, class = "chat-note", truncate = true },
-				composer {
-					id = "chat",
-					value = state.draft,
-					placeholder = if busy then "The agent is working…" else "Ask or tell the agent…",
-					change = { draft = true },
-					submit = send,
-					send = send,
-					focus = true,
+				#chats > 0 and dropdown {
+					icon = "history",
+					value = if active_chat then "History" else `{#chats} chats`,
+					selected = active_chat,
+					options = history_options(chats),
+					open = state.history_open,
+					toggle = { history_open = not state.history_open },
+					dismiss = { history_open = false },
+					event = "pick_chat",
+					side = "bottom",
+					width = 280,
+				},
+				ui.row {
+					class = "top-icon-btn",
+					width = 34,
+					height = 34,
+					shrink = false,
+					align = "center",
+					justify = "center",
+					tooltip = "New chat",
+					msg = "new-chat",
+					ui.icon { name = "square-pen", size = "title" },
+				},
+				ui.row {
+					class = "top-icon-btn",
+					width = 34,
+					height = 34,
+					shrink = false,
+					align = "center",
+					justify = "center",
+					tooltip = "Close (⌘J)",
+					msg = "close",
+					ui.icon { name = "close", size = "large" },
 				},
 			},
+			state.note and ui.row {
+				class = "chat-context-bar",
+				align = "center",
+				shrink = false,
+				ui.icon { name = "file-text", size = "small", class = "muted" },
+				ui.text { `Sees {state.note}`, class = "chat-note", truncate = true },
+			},
+			body,
 		}
 	end,
 }

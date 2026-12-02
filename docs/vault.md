@@ -24,23 +24,32 @@ The rationale behind it is in [docs/plan.md](plan.md).
 
 ## 2. Layout
 
+Folders express **lifecycle and ownership**; `type:` frontmatter expresses
+**semantic kind** (supertags such as `person`, `project`, `topic`, `book`,
+`term`, `tag`). Setting or changing `type:` never forces a file move.
+
 ```
-AGENTS.md      how the LLM keeps the wiki (the schema); the human edits it
-index.md       catalog of wiki pages, kept by the LLM
-log.md         append-only record of agent runs, kept by the LLM
-inbox.md       the append-and-review note: newest at the top
-journal/       daily notes, journal/YYYY-MM-DD.md
-notes/         your own notes
-raw/           sources: clipped, imported, never rewritten
-raw/assets/    images and PDFs the sources and notes use
-wiki/          pages the LLM writes
-.commonplace/  the write journal and the trash; gitignored
+AGENTS.md            how the LLM keeps the wiki (the schema); the human edits it
+index.md             catalog of wiki pages, kept by the LLM
+log.md               append-only record of agent runs, kept by the LLM
+inbox.md             the append-and-review note: newest at the top
+journal/             daily notes, journal/YYYY-MM-DD.md (## Notes + auto ## Changes)
+notes/               your own notes
+raw/                 immutable sources: clipped, imported, binary source cards (sources/ also recognized)
+attachments/YYYY/MM/ content-addressed binaries (<sha256>.<ext>), gitignored & immutable
+raw/assets/          legacy imported attachments (also indexed in Files)
+wiki/                pages the LLM writes (human-edited blocks/properties stay locked)
+.commonplace/        the write journal and the trash; gitignored
+.git/                auto-initialized pure-Rust gitoxide history per node
 ```
 
 - Only `.commonplace/` is required. An imported or existing vault with
   other folders works: each folder is treated as `notes/` unless settings
   map it.
-- `.obsidian/` is left alone.
+- `.obsidian/` is left alone. Existing `.git/` repositories are respected
+  as-is; vaults without `.git/` are auto-initialized on `main` with a safe
+  `.gitignore` keeping `.commonplace/`, `.obsidian/`, `.trash/`,
+  `attachments/`, and `raw/assets/` out of git history.
 
 ## 3. Ownership
 
@@ -83,11 +92,13 @@ note.
 | `[[Title#Heading]]` | link to a heading |
 | `[[Title#^ab12cd]]` | link to a block |
 | `[[#Heading]]` | link within the same note |
-| `![[Title]]`, `![[Title#Heading]]`, `![[Title#^id]]` | embed (transclusion) |
-| `![[raw/assets/x.png]]`, `![alt](raw/assets/x.png)` | image |
+| `![[Title]]`, `![[Title#Heading]]`, `![[Title#^id]]`, `![[Title\|summary]]` | embed (transclusion; `\|summary` shows description + opening block) |
+| `![[raw/assets/x.png]]`, `![alt](../attachments/2026/12/<sha>.png)` | image / kept binary |
+| `[paper.pdf](../attachments/2026/12/<sha>.pdf)` | kept binary file (indexed in Files) |
 | `[text](https://…)`, `[text](Other%20note.md)` | markdown links, both resolved |
-| `#tag`, `#tag/nested` | tag: letters, digits, `_` `-` `/`, at least one non-digit |
-| ` ^ab12cd` at the end of a block | block anchor: 1–32 of `a-z 0-9 -` |
+| `#tag`, `#tag/nested`, `tagged: ["[[Tag]]"]` | inline tags & first-class tag nodes |
+| ` ^ab12cd` at the end of a block | block anchor: 1–32 of `a-z 0-9 -` (minted lazily on reference/edit) |
+| `[^1]: Author · [Title](https://…)` | citation footnote (indexed under Sources) |
 | `- [ ] task`, `- [x] done` | tasks |
 | `> [!note] Title` | callout |
 | `%% comment %%` | hidden comment |
@@ -165,3 +176,29 @@ Obsidian.
 - A rename rewrites every link to the note in one journaled batch, which
   is one undo step. A note moved to another folder takes its own relative
   links with it, and a note edited while the rename runs keeps its edit.
+- Renaming a `##` section rewrites `[[Note#Old]]` and `![[Note#Old]]`
+  references across the vault in one journaled batch and git commit.
+
+## 11. History, Authorship Locks & Binaries
+
+- **Per-node git history (`gitoxide`):** Every vault mutation commits the
+  touched Markdown paths with an actor author (`You`, `You (external editor)`,
+  `Assistant`, `Capture`, `Import`, `Seed`). Per-node logs follow renames
+  via frontmatter `id:` ULIDs, and restoring an earlier version creates a
+  new commit without rewriting history.
+- **History-derived locks:** Walking a note's git history determines who
+  last changed each anchored `^block-id`, frontmatter property, individual
+  link in a relation/tag list (`kept` vs `refused`), and `##` section.
+  Human-authored items are locked against automated actors (`Assistant`,
+  `Seed`), which append proposal notes instead of overwriting human words.
+  No `locked:` flag is ever written into Markdown.
+- **Automated Journal `## Changes`:** `journal/YYYY-MM-DD.md` keeps your
+  own daily notes untouched and maintains a `## Changes` summary derived
+  from that day's git commits (preserving any bullets you edit).
+- **Content-addressed binaries:** Dropped or ingested files (PDFs, images,
+  audio, documents) are stored once at
+  `attachments/YYYY/MM/<sha256>.<ext>` outside git and never auto-deleted,
+  so restored historical versions never lose their attachments. Ingesting a
+  binary also writes an immutable companion source card under
+  `raw/YYYY-MM-DD-<slug>.md` with metadata and optional extracted text for
+  FTS5 search and agent citation.

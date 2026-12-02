@@ -80,8 +80,36 @@ local function rail()
 	return ui.column { grow = true, align = "center", gap = "small", ui.row { height = 48, drag = true, shrink = false }, table.unpack(buttons) }
 end
 
+local function standing_bar(standing: any): Element?
+	if not standing then
+		return nil
+	end
+	local parts: { string } = {}
+	if (standing.inbox_count or 0) > 0 then
+		table.insert(parts, `{standing.inbox_count} in inbox`)
+	end
+	if (standing.unresolved_count or 0) > 0 then
+		table.insert(parts, `{standing.unresolved_count} unresolved`)
+	end
+	if (standing.orphan_count or 0) > 0 then
+		table.insert(parts, `{standing.orphan_count} orphans`)
+	end
+	if #parts == 0 then
+		return nil
+	end
+	return ui.row {
+		padding = "normal",
+		gap = "small",
+		align = "center",
+		border = "bottom",
+		ui.icon { "sparkles", class = "muted", size = "small" },
+		ui.text { table.concat(parts, " · "), class = "muted small", truncate = true },
+	}
+end
+
 local function journal(state: State)
-	local days = (state.views.days or {}).rows or {}
+	local view = state.views.days or {}
+	local days = view.rows or {}
 	local blocks: { Element } = {}
 	for index, day in days do
 		table.insert(blocks, journal_day { day = day })
@@ -111,7 +139,19 @@ local function journal(state: State)
 			ui.icon { "sun", class = "muted" },
 			ui.row { grow = true, gap = "none", ui.text { "Journal", class = "card-title" } },
 			notice_text(state, "today") or ui.text { "journal/", class = "muted small" },
+			ui.row {
+				class = "top-icon-btn",
+				width = 36,
+				height = 36,
+				shrink = false,
+				align = "center",
+				justify = "center",
+				tooltip = "Sync today's ## Changes from git history",
+				msg = "sync-journal",
+				ui.icon { name = "refresh-cw", size = "title" },
+			},
 		},
+		standing_bar(view.standing),
 		ui.column { grow = true, scroll = true, ui.column { max_width = 760, self_align = "center", grow = true, table.unpack(blocks) } },
 	}
 end
@@ -192,6 +232,8 @@ return mod {
 		if msg == "sink" then
 			state.pick = math.max(1, (state.pick or 1) - 1)
 			return
+		elseif msg == "sync-journal" then
+			return state, { { to = "provider:notes", msg = { journal_sync = {}, id = "sync-journal" } } }
 		end
 		if type(msg) ~= "table" then
 			return

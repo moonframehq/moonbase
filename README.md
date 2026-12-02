@@ -119,6 +119,17 @@ the same subcommands:
 moonbase --vault ~/Moonbase scan
 moonbase --vault ~/Moonbase search "spaced rep tag:learning" --limit 20
 moonbase --vault ~/Moonbase switch srs
+moonbase --vault ~/Moonbase types
+moonbase --vault ~/Moonbase relations "notes/Spaced repetition.md"
+moonbase --vault ~/Moonbase link "notes/Apollo.md" founder "Alice"
+moonbase --vault ~/Moonbase graph "notes/Spaced repetition.md"
+moonbase --vault ~/Moonbase history "notes/Spaced repetition.md"
+moonbase --vault ~/Moonbase diff "notes/Spaced repetition.md" <oid>
+moonbase --vault ~/Moonbase restore "notes/Spaced repetition.md" <oid>
+moonbase --vault ~/Moonbase locks "notes/Spaced repetition.md"
+moonbase --vault ~/Moonbase files
+moonbase --vault ~/Moonbase ingest ~/Downloads/paper.pdf "Attention Is All You Need"
+moonbase --vault ~/Moonbase journal-sync
 moonbase --vault ~/Moonbase backlinks "notes/Spaced repetition.md"
 moonbase --vault ~/Moonbase outgoing "notes/Spaced repetition.md"
 moonbase --vault ~/Moonbase mentions "notes/Spaced repetition.md"
@@ -144,12 +155,14 @@ cargo build -p moonbase --no-default-features --bin moonbase-cli --release
 Switch layouts from **View** (or the switcher bar when embedded) at any time —
 all three operate live over the same vault:
 
-- **Library (`⌥⌘1`)** — sections (`Inbox`, `Today`, `All notes`, `Notes`,
-  `Journal`, `Wiki`, `Sources`), tags, search, virtualized note list, in-place
-  block editor, and a Links / Outline context card.
-- **Journal (`⌥⌘2`)** — today's daily note and recent days rendered as an
-  outline alongside an append-and-review **Inbox** (`Keep`, `Note`, `Task`,
-  `Done`, `Let sink`).
+- **Library (`⌥⌘1`)** — lifecycle places (`Inbox`, `Today`, `All notes`,
+  `Notes`, `Journal`, `Wiki`, `Sources`, `Files`), dynamic `type:` supertags,
+  tags, search, virtualized note list, in-place block editor, and a
+  Links (typed relations, embeds, backlinks, one-click unlinked mentions,
+  sources) / Outline / History (per-node gitoxide log & Restore) context card.
+- **Journal (`⌥⌘2`)** — today's daily note (with auto-synced `## Changes`
+  from git history and standing health points) and recent days alongside an
+  append-and-review **Inbox** (`Keep`, `Note`, `Task`, `Done`, `Let sink`).
 - **Workspace (`⌥⌘3`)** — vault file tree, tabbed editor, search bar, and a
   **Wiki** card showing `log.md`, dangling links, and orphan pages.
 - **Agent Chat (`⌘J`)** — opens beside any layout in the standalone app to ask
