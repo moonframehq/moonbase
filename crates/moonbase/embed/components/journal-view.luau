@@ -36,7 +36,8 @@ local function items(text: string): { any }
 end
 
 local function journal_card(state: any)
-	local days = (state.views.days or {}).rows or {}
+	local view = state.views.days or {}
+	local days = view.rows or {}
 	local blocks: { Element } = {}
 	for index, day in days do
 		table.insert(blocks, journal_day { day = day, link = "resolve_link" })
@@ -73,6 +74,17 @@ local function journal_card(state: any)
 			ui.icon { "sun", class = "mb-muted" },
 			ui.row { grow = true, gap = "none", ui.text { "Journal", class = "mb-card-title" } },
 			notice_text(state, "today") or ui.text { "journal/", class = "mb-muted mb-small" },
+			ui.row {
+				class = "mb-top-icon-btn",
+				width = 36,
+				height = 36,
+				shrink = false,
+				align = "center",
+				justify = "center",
+				tooltip = "Sync today's ## Changes from git history",
+				msg = "sync-journal",
+				ui.icon { name = "refresh-cw", size = "title" },
+			},
 		},
 		ui.column {
 			grow = true,

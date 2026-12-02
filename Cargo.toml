@@ -21,8 +21,8 @@ unwrap_used = "deny"
 
 [workspace.dependencies]
 moonbase        = { path = "crates/moonbase" }
-moonframe       = { branch = "main", default-features = false, features = ["markdown", "notes", "prose"], git = "https://github.com/moonframehq/moonframe" }
-moonframe-notes = { branch = "main", git = "https://github.com/moonframehq/moonframe" }
+moonframe       = { branch = "feat/notes-knowledge-engine", default-features = false, features = ["markdown", "notes", "prose"], git = "https://github.com/moonframehq/moonframe" }
+moonframe-notes = { branch = "feat/notes-knowledge-engine", git = "https://github.com/moonframehq/moonframe" }
 serde           = { features = ["derive"], version = "1" }
 serde_json      = "1"
 tempfile        = "3"

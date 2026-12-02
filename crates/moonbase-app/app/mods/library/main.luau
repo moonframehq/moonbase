@@ -9,6 +9,7 @@ local segmented = use "segmented"
 
 type State = {
 	section: string,
+	note_type: string?,
 	tag: string?,
 	query: string,
 	open: string?,
@@ -38,7 +39,35 @@ local SECTIONS: { any } = {
 	{ id = "journal", label = "Journal", icon = "calendar", folder = "journal" },
 	{ id = "wiki", label = "Wiki", icon = "book-open", folder = "wiki" },
 	{ id = "raw", label = "Sources", icon = "archive", folder = "raw" },
+	{ id = "files", label = "Files", icon = "paperclip", folder = nil },
 }
+
+local TYPE_ICONS: { [string]: IconName } = {
+	person = "user",
+	project = "folder",
+	topic = "tag",
+	concept = "bookmark",
+	synthesis = "layers",
+	architecture = "cpu",
+	book = "book-open",
+	article = "file-text",
+	reference = "bookmark",
+	term = "bookmark",
+	tag = "hash",
+	source = "archive",
+	paper = "file-text",
+}
+
+local function type_icon(kind: string): IconName
+	return TYPE_ICONS[string.lower(kind)] or "tag"
+end
+
+local function type_label(kind: string): string
+	if #kind == 0 then
+		return kind
+	end
+	return string.upper(string.sub(kind, 1, 1)) .. string.sub(kind, 2)
+end
 
 local function folder_of(section: string): string
 	for _, entry in SECTIONS do
@@ -60,18 +89,29 @@ local function note_watches(state: State): { any }
 	}
 end
 
--- The list's view: the section's notes or the search's, one page from
--- `offset`.
+-- The list's view: the section's notes, a dynamic type, kept files, or search.
 local function list_watch(state: State): any
+	local section = state.section
+	local query = state.query
+	local tag = state.tag
+	local note_type = state.note_type
+	local offset = state.offset
 	local list: any
-	if state.query ~= "" or state.tag then
-		local q = state.query
-		if state.tag then
-			q = `tag:{state.tag} {q}`
+	if section == "files" and query == "" and not tag and not note_type then
+		list = { id = "list", kind = "files", offset = offset, limit = PAGE }
+	elseif query ~= "" or tag then
+		local q = query
+		if tag then
+			q = `tag:{tag} {q}`
 		end
-		list = { id = "list", kind = "search", q = q, offset = state.offset, limit = PAGE }
+		if note_type then
+			q = `type:{note_type} {q}`
+		end
+		list = { id = "list", kind = "search", q = q, offset = offset, limit = PAGE }
+	elseif note_type then
+		list = { id = "list", kind = "by_type", type = note_type, offset = offset, limit = PAGE }
 	else
-		list = { id = "list", kind = "list", folder = folder_of(state.section), offset = state.offset, limit = PAGE }
+		list = { id = "list", kind = "list", folder = folder_of(section), offset = offset, limit = PAGE }
 	end
 	return { to = "provider:notes", msg = { watch = list } }
 end
@@ -181,17 +221,38 @@ local function sidebar(state: State, notes: any)
 	local counts = notes.counts or {}
 	local rows: { Element } = {}
 	for _, section in SECTIONS do
-		local count = if section.folder then counts[if section.folder == "" then "all" else section.folder] else nil
+		local count = if section.id == "files"
+			then counts.files
+			elseif section.folder then counts[if section.folder == "" then "all" else section.folder]
+			else nil
 		table.insert(
 			rows,
 			ui.row {
 				class = "nav-row",
-				selected = state.section == section.id and not state.tag,
+				selected = state.section == section.id and not state.tag and not state.note_type,
 				align = "center",
 				msg = { section = section.id },
 				ui.icon { section.icon :: any, class = "nav-icon" },
 				ui.row { grow = true, gap = "none", ui.text { section.label } },
 				count and count > 0 and ui.text { `{count}`, class = "nav-count" },
+			}
+		)
+	end
+	local types_rows: { Element } = {}
+	for index, entry in notes.types or {} do
+		if index > 10 then
+			break
+		end
+		table.insert(
+			types_rows,
+			ui.row {
+				class = "nav-row",
+				selected = state.note_type == entry.kind,
+				align = "center",
+				msg = { note_type = entry.kind },
+				ui.icon { type_icon(entry.kind) :: any, class = "nav-icon" },
+				ui.row { grow = true, gap = "none", ui.text { type_label(entry.kind), truncate = true } },
+				ui.text { `{entry.count}`, class = "nav-count" },
 			}
 		)
 	end
@@ -229,10 +290,16 @@ local function sidebar(state: State, notes: any)
 				ui.input { id = "library-search", value = state.query, placeholder = "Search", change = { query = true }, keys = { escape = { query = true, clear = true } }, grow = true, class = "bare-input" },
 			},
 		},
-		ui.column { class = "nav", table.unpack(rows) },
-		#tags > 0 and ui.text { "Tags", class = "nav-heading" },
-		ui.column { class = "nav", table.unpack(tags) },
-		ui.spacer(),
+		ui.column {
+			grow = true,
+			scroll = true,
+			gap = "none",
+			ui.column { class = "nav", table.unpack(rows) },
+			#types_rows > 0 and ui.text { "Types", class = "nav-heading" },
+			#types_rows > 0 and ui.column { class = "nav", table.unpack(types_rows) },
+			#tags > 0 and ui.text { "Tags", class = "nav-heading" },
+			#tags > 0 and ui.column { class = "nav", table.unpack(tags) },
+		},
 		import and ui.column {
 			padding = "normal",
 			gap = "small",
@@ -247,7 +314,8 @@ local function sidebar(state: State, notes: any)
 			align = "center",
 			ui.icon { "book-open", class = "muted" },
 			ui.row { grow = true, gap = "none", ui.text { if notes.vault then `{notes.vault.name} · {counts.all or 0}` else "No vault", class = "muted small", truncate = true } },
-			icon_button { icon = "download", tooltip = "Import from Notes.app", size = "small", msg = "import", disabled = importing },
+			icon_button { icon = "paperclip", tooltip = "Ingest a file into Sources", msg = "ingest" },
+			icon_button { icon = "download", tooltip = "Import from Notes.app", msg = "import", disabled = importing },
 		},
 	}
 end
@@ -255,17 +323,36 @@ end
 -- Rows of the note list: title, a line of excerpt, the path.
 local ROW_HEIGHT = 84
 
+local function top_action(icon: string, tooltip: string, msg: any, danger: boolean?): Element
+	return ui.row {
+		class = if danger then "top-icon-btn-danger" else "top-icon-btn",
+		width = 36,
+		height = 36,
+		shrink = false,
+		align = "center",
+		justify = "center",
+		tooltip = tooltip,
+		msg = msg,
+		ui.icon { name = icon :: any, size = "title" },
+	}
+end
+
 local function list(state: State)
 	local view = state.views.list or {}
+	local is_files = state.section == "files" and state.query == "" and not state.tag and not state.note_type
 	local searching = state.query ~= "" or state.tag ~= nil
 	local rows: { any } = view.rows or {}
 	local offset: number = view.offset or 0
 	-- The whole list, of which only a page is loaded; a search, which
 	-- knows no total, grows by a row while pages keep coming full.
 	local count: number = view.total or (offset + #rows + (if #rows >= PAGE then 1 else 0))
-	local title = if state.tag then `#{state.tag}` elseif searching then "Search" else "Notes"
+	local title = if state.note_type
+		then type_label(state.note_type)
+		elseif state.tag then `#{state.tag}`
+		elseif searching then "Search"
+		else "Notes"
 	for _, section in SECTIONS do
-		if section.id == state.section and not searching then
+		if section.id == state.section and not searching and not state.note_type then
 			title = section.label
 		end
 	end
@@ -278,9 +365,10 @@ local function list(state: State)
 			align = "center",
 			ui.row { grow = true, gap = "none", ui.text { title, class = "card-title" } },
 			view.total and ui.text { `{view.total}`, class = "muted small" },
-			icon_button { icon = "square-pen", tooltip = "New note", size = "small", msg = "new" },
+			is_files and top_action("paperclip", "Ingest a file", "ingest")
+				or top_action("square-pen", "New note", "new"),
 		},
-		count == 0 and ui.column { padding = "large", ui.text { if searching then "Nothing found." else "No notes here yet.", class = "muted" } },
+		count == 0 and ui.column { padding = "large", ui.text { if is_files then "No kept binaries yet. Use File > Ingest File…" elseif searching then "Nothing found." else "No notes here yet.", class = "muted", wrap = true } },
 		count > 0 and ui.list {
 			id = "notes",
 			count = count,
@@ -288,19 +376,30 @@ local function list(state: State)
 			grow = true,
 			range = { page = true },
 			row = function(i)
-				local note = rows[i - offset]
-				if not note then
+				local item = rows[i - offset]
+				if not item then
 					-- Outside the page loaded: it comes as the window moves.
 					return ui.column { class = "note-row", height = ROW_HEIGHT - 6, ui.text { "…", class = "muted" } }
 				end
+				if is_files then
+					return ui.column {
+						class = "note-row",
+						selected = item.kept_in_path == state.open,
+						msg = { open = item.kept_in_path },
+						height = ROW_HEIGHT - 6,
+						ui.text { item.label, class = "note-row-title", truncate = true },
+						ui.text { `In {item.kept_in_title}{if item.month and item.month ~= "" then ` · {item.month}` else ""}`, class = "note-row-excerpt", truncate = true },
+						ui.text { item.path, class = "muted small", truncate = true },
+					}
+				end
 				return ui.column {
 					class = "note-row",
-					selected = note.path == state.open,
-					msg = { open = note.path },
+					selected = item.path == state.open,
+					msg = { open = item.path },
 					height = ROW_HEIGHT - 6,
-					ui.text { note.title, class = "note-row-title", truncate = true },
-					ui.text { plain(note.excerpt or note.snippet), class = "note-row-excerpt", truncate = true },
-					ui.text { note.path, class = "muted small", truncate = true },
+					ui.text { item.title, class = "note-row-title", truncate = true },
+					ui.text { plain(item.excerpt or item.snippet), class = "note-row-excerpt", truncate = true },
+					ui.text { item.path, class = "muted small", truncate = true },
 				}
 			end,
 		},
@@ -323,10 +422,10 @@ local function editor(state: State)
 				align = "center",
 				msg = if state.enhancing then nil else "enhance",
 				tooltip = "Fetch page titles and site icons for this note's links",
-				ui.icon { name = if state.enhancing then "loader-circle" else "sparkles", spin = state.enhancing == true, size = "small" },
-				ui.text { if state.enhancing then "Enhancing…" else "Enhance", class = "small" },
+				ui.icon { name = if state.enhancing then "loader-circle" else "sparkles", spin = state.enhancing == true, size = "large" },
+				ui.text { if state.enhancing then "Enhancing…" else "Enhance" },
 			},
-			state.open and icon_button { icon = "trash-2", tooltip = "Move to the trash", size = "small", msg = "trash" },
+			state.open and top_action("trash-2", "Move to the trash", "trash", true),
 		},
 		if note and note.text
 			then ui.column { grow = true, scroll = true, note_page { id = "library", note = note } }
@@ -334,30 +433,125 @@ local function editor(state: State)
 	}
 end
 
+local function relation_groups(groups: { any }): { Element }
+	local out: { Element } = {}
+	for _, group in groups do
+		local links: { Element } = {}
+		for _, item in group.links or {} do
+			table.insert(
+				links,
+				ui.row {
+					class = "ref",
+					align = "center",
+					msg = if item.path then { open = item.path } else nil,
+					ui.text { item.title, class = "ref-title", truncate = true },
+				}
+			)
+		end
+		if #links > 0 then
+			table.insert(out, ui.column { gap = "small", ui.text { group.label, class = "section-label" }, table.unpack(links) })
+		end
+	end
+	return out
+end
+
 local function context(state: State)
 	local view = state.views.context or {}
+	local rel_out = relation_groups(view.relations_out or {})
+	local rel_in = relation_groups(view.relations_in or {})
+	local embeds: { Element } = {}
+	for _, ref in view.embeds_in or {} do
+		table.insert(embeds, ui.column { class = "ref", msg = { open = ref.path }, ui.text { ref.title, class = "ref-title" }, ui.text { `Embed ({ref.mode})`, class = "muted small" } })
+	end
 	local refs: { Element } = {}
 	for _, ref in view.backlinks or {} do
 		table.insert(refs, ui.column { class = "ref", msg = { open = ref.path }, ui.text { ref.title, class = "ref-title" }, ui.text { ref.context, class = "ref-context", lines = 2 } })
 	end
 	local mentions: { Element } = {}
 	for _, ref in view.mentions or {} do
-		table.insert(mentions, ui.column { class = "ref", msg = { open = ref.path }, ui.text { ref.title, class = "ref-title" }, ui.text { plain(ref.snippet), class = "ref-context", lines = 2 } })
+		table.insert(
+			mentions,
+			ui.column {
+				class = "ref",
+				gap = "small",
+				ui.row {
+					align = "center",
+					ui.row { grow = true, gap = "none", msg = { open = ref.path }, ui.text { ref.title, class = "ref-title", truncate = true } },
+					state.open and ui.button { "Link", small = true, variant = "ghost", msg = { link_mention = ref.path }, tooltip = "Turn this unlinked mention into a [[wikilink]]" },
+				},
+				ui.text { plain(ref.snippet), class = "ref-context", lines = 2 },
+			}
+		)
+	end
+	local citations: { Element } = {}
+	for _, cite in view.citations or {} do
+		table.insert(
+			citations,
+			ui.column {
+				class = "ref",
+				ui.text { `[{cite.label}]{if cite.author then ` {cite.author}` else ""}`, class = "ref-title" },
+				ui.text { cite.raw, class = "ref-context", lines = 2 },
+			}
+		)
 	end
 	local heads: { Element } = {}
 	local info = view.info or {}
 	for _, head in info.headings or {} do
 		table.insert(heads, ui.text { head[2], class = "small", style = { padding = { 0, 0, 0, (head[1] - 1) * 12 } } })
 	end
+	local commits: { Element } = {}
+	local history = view.history or {}
+	local locks = view.locks or {}
+	local lock_count = #(locks.blocks or {}) + #(locks.properties or {})
+	for index, entry in history do
+		local short = string.sub(entry.oid or "", 1, 7)
+		table.insert(
+			commits,
+			ui.column {
+				class = "ref",
+				gap = "small",
+				ui.row {
+					align = "center",
+					ui.row { grow = true, gap = "none", ui.text { entry.author_name or "Unknown", class = "ref-title", truncate = true } },
+					ui.text { short, class = "muted small" },
+					index > 1 and state.open and ui.button { "Restore", small = true, variant = "ghost", msg = { restore = entry.oid }, tooltip = "Restore this version as a new commit" },
+				},
+				ui.text { entry.message or "", class = "ref-context", lines = 2 },
+			}
+		)
+	end
 	local body
 	if state.tab == "outline" then
 		body = ui.column { gap = "small", #heads == 0 and ui.text { "No headings.", class = "muted small" }, table.unpack(heads) }
-	else
+	elseif state.tab == "history" then
 		body = ui.column {
-			gap = "large",
-			ui.column { gap = "small", ui.text { "Backlinks", class = "section-label" }, #refs == 0 and ui.text { "Nothing links here yet.", class = "muted small" }, table.unpack(refs) },
-			#mentions > 0 and ui.column { gap = "small", ui.text { "Unlinked mentions", class = "section-label" }, table.unpack(mentions) },
+			gap = "small",
+			lock_count > 0 and ui.text { `{lock_count} human-locked blocks/properties`, class = "muted small" },
+			#commits == 0 and ui.text { "No git history for this note yet.", class = "muted small" },
+			table.unpack(commits),
 		}
+	else
+		local sections_el: { Element } = {}
+		for _, el in rel_out do
+			table.insert(sections_el, el)
+		end
+		for _, el in rel_in do
+			table.insert(sections_el, el)
+		end
+		if #embeds > 0 then
+			table.insert(sections_el, ui.column { gap = "small", ui.text { "Embedded in", class = "section-label" }, table.unpack(embeds) })
+		end
+		table.insert(
+			sections_el,
+			ui.column { gap = "small", ui.text { "Backlinks", class = "section-label" }, #refs == 0 and ui.text { "Nothing links here yet.", class = "muted small" }, table.unpack(refs) }
+		)
+		if #mentions > 0 then
+			table.insert(sections_el, ui.column { gap = "small", ui.text { "Unlinked mentions", class = "section-label" }, table.unpack(mentions) })
+		end
+		if #citations > 0 then
+			table.insert(sections_el, ui.column { gap = "small", ui.text { "Sources", class = "section-label" }, table.unpack(citations) })
+		end
+		body = ui.column { gap = "large", table.unpack(sections_el) }
 	end
 	return ui.column {
 		class = "card",
@@ -370,7 +564,11 @@ local function context(state: State)
 				grow = true,
 				event = "tab",
 				selected = state.tab,
-				options = { { id = "links", label = "Links", count = #refs }, { id = "outline", label = "Outline", count = nil } } :: { any },
+				options = {
+					{ id = "links", label = "Links", count = #refs },
+					{ id = "outline", label = "Outline", count = nil },
+					{ id = "history", label = "History", count = #commits },
+				} :: { any },
 			},
 		},
 		ui.column { grow = true, scroll = true, padding = "large", body },
@@ -404,12 +602,20 @@ return mod {
 				state.open = nil
 				state.views.note = nil
 				return state, { { to = "provider:notes", msg = { trash = path, id = "trash" } } }
+			elseif msg == "ingest" then
+				return state, { { to = "app:pick", msg = { kind = "open", prompt = "Choose a file (PDF, image, document) to ingest into Sources", reply = { picked_ingest = true } } } }
 			elseif msg == "import" then
 				return state, { { to = "provider:notes", msg = { import = { source = "apple-notes" }, id = "import" } } }
 			elseif msg == "import-export" then
 				-- The folder Notes.app exported to (File > Export as > Markdown):
 				-- its bodies and attachments, with Notes.app's folders and dates.
 				return state, { { to = "app:pick", msg = { kind = "folder", prompt = "Choose the folder of Notes.app's Markdown export", reply = { picked_export = true } } } }
+			end
+			return
+		end
+		if msg.picked_ingest then
+			if msg.paths and msg.paths[1] then
+				return state, { { to = "provider:notes", msg = { ingest = { file_path = msg.paths[1] }, id = "ingest" } } }
 			end
 			return
 		end
@@ -480,6 +686,11 @@ return mod {
 				state.notice = { text = msg.error or `{msg.action or "That"} failed`, tone = "danger" }
 			elseif (msg.action == "create" or msg.action == "today") and msg.path then
 				return open(state, msg.path)
+			elseif msg.action == "ingest" and msg.source_path then
+				state.notice = { text = `Ingested into {msg.source_path}`, open = msg.source_path }
+				return open(state, msg.source_path)
+			elseif msg.action == "restore" and msg.ok then
+				state.notice = { text = "Restored version as a new commit" }
 			end
 			return
 		end
@@ -494,6 +705,7 @@ return mod {
 		end
 		if msg.section then
 			state.section = msg.section
+			state.note_type = nil
 			state.tag = nil
 			state.query = ""
 			state.offset = 0
@@ -504,11 +716,21 @@ return mod {
 				return state, { { to = "provider:notes", msg = { today = true, id = "today" } } }
 			end
 			return state, watches(state)
+		elseif msg.note_type then
+			state.note_type = if state.note_type == msg.note_type then nil else msg.note_type
+			state.tag = nil
+			state.offset = 0
+			state.seen = nil
+			return state, watches(state)
 		elseif msg.tag then
 			state.tag = if state.tag == msg.tag then nil else msg.tag
 			state.offset = 0
 			state.seen = nil
 			return state, watches(state)
+		elseif msg.restore and state.open then
+			return state, { { to = "provider:notes", msg = { restore = { path = state.open, oid = msg.restore }, id = "restore" } } }
+		elseif msg.link_mention and state.open then
+			return state, { { to = "provider:notes", msg = { link_mention = { path = msg.link_mention, target = state.open }, id = "link-mention" } } }
 		elseif msg.query then
 			state.query = if msg.clear then "" else msg.value or ""
 			state.offset = 0
